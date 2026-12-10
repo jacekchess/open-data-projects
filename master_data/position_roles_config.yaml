@@ -38,7 +38,7 @@ position_groups:
     roles: ["Defensive Midfielder", "Anchor", "Half-Back", "Ball-Winning Midfielder", "Deep-Lying Playmaker", "Segundo Volante"]
 
   Central Midfield:
-    positions: ["Right Center Midfield", "Left Center Midfield"]
+    positions: ["Right Center Midfield", "Left Center Midfield", "Center Midfield"]
     roles: ["Central Midfielder", "Box-to-Box Midfielder", "Deep-Lying Playmaker", "Roaming Playmaker", "Mezzala", "Carrilero", "Ball-Winning Midfielder"]
 
   Attacking Midfield:
@@ -50,7 +50,7 @@ position_groups:
     roles: ["Wide Midfielder", "Wide Playmaker", "Wide Midfielder (Defensive)", "Wide Midfielder (Attacking)"]
 
   Winger:
-    positions: ["Left Wing", "Right Wing", "Right Attacking Midfield"]
+    positions: ["Left Wing", "Right Wing", "Right Attacking Midfield", "Left Attacking Midfield"]
     roles: ["Winger", "Inverted Winger", "Inside Forward", "Wide Playmaker", "Raumdeuter"]
 
   Centre Forward:
@@ -382,3 +382,5 @@ source_positions:
   - Right Midfield
   - Right Wing Back
   - Right Attacking Midfield
+  - Center Midfield
+  - Left Attacking Midfield

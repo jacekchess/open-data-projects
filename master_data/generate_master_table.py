@@ -14,6 +14,7 @@ MASTER_DIR = Path("open-data-projects/data/master")
 CONFIG_FILE = Path("open-data-projects/master_data/position_roles_config.yaml")
 
 MASTER_OUTPUT = MASTER_DIR / "master_players.csv"
+PERCENTILES_OUTPUT = MASTER_DIR / "player_position_percentiles.csv"
 QUANTILES_OUTPUT = MASTER_DIR / "position_group_quantiles.csv"
 UPDATED_CONFIG_OUTPUT = MASTER_DIR / "position_roles_config_with_quantiles.yaml"
 
@@ -219,9 +220,69 @@ def load_players():
             f"Missing columns in player table: {sorted(missing_columns)}"
         )
 
+    # Keep the position-minute breakdown for exact-position percentiles.
+    breakdown_column = next(
+        (
+            column for column in ("positions_breakdown", "position_breakdown")
+            if column in players.columns
+        ),
+        None
+    )
+
     players = players[PLAYER_COLUMNS].copy()
 
+    if breakdown_column is not None:
+        breakdown = pd.read_csv(
+            players_file,
+            dtype={"player_id": "string"}
+        )[["player_id", breakdown_column]].copy()
+        if breakdown_column != "positions_breakdown":
+            breakdown = breakdown.rename(
+                columns={breakdown_column: "positions_breakdown"}
+            )
+    else:
+        # Some pipelines keep the position-minute breakdown in a
+        # separate file rather than in players_positions.csv.
+        breakdown_files = [
+            PROCESSED_DIR / "players_positions_breakdown.csv",
+            PROCESSED_DIR / "player_positions_breakdown.csv",
+            PROCESSED_DIR / "positions_breakdown.csv",
+            PROCESSED_DIR / "player_position_breakdown.csv",
+        ]
+        breakdown_file = next(
+            (path for path in breakdown_files if path.exists()),
+            None
+        )
+        if breakdown_file is None:
+            raise ValueError(
+                "Could not find a 'positions_breakdown' column in the player "
+                "position table or a separate position-breakdown file. "
+                "Expected entries such as "
+                "'Right Center Back: 3476.5; Right Back: 93.0'."
+            )
+
+        breakdown = pd.read_csv(
+            breakdown_file,
+            dtype={"player_id": "string"}
+        )
+        if not {"player_id", "positions_breakdown"}.issubset(breakdown.columns):
+            raise ValueError(
+                f"{breakdown_file} must contain player_id and positions_breakdown."
+            )
+        breakdown = breakdown[["player_id", "positions_breakdown"]].copy()
+
     players["player_id"] = players["player_id"].str.strip()
+    breakdown["player_id"] = breakdown["player_id"].str.strip()
+
+    if breakdown["player_id"].duplicated().any():
+        raise ValueError("Position-breakdown file contains duplicate player_id values.")
+
+    players = players.merge(
+        breakdown,
+        on="player_id",
+        how="left",
+        validate="one_to_one",
+    )
 
     players["total_minutes"] = pd.to_numeric(
         players["total_minutes"],
@@ -390,39 +451,145 @@ def prepare_metrics(master, role_metrics):
 # CALCULATE PLAYER PERCENTILES BY POSITION GROUP
 # ============================================================
 
+def parse_positions_breakdown(value, fallback_position=None, fallback_minutes=None):
+    """Parse position-minute text into a {position: minutes} dictionary."""
+    result = {}
+
+    if pd.notna(value) and str(value).strip():
+        for item in str(value).split(";"):
+            if ":" not in item:
+                continue
+            position_name, minutes_text = item.rsplit(":", 1)
+            position_name = position_name.strip()
+            try:
+                minutes = float(minutes_text.strip())
+            except (TypeError, ValueError):
+                continue
+            if position_name and minutes > 0:
+                result[position_name] = result.get(position_name, 0.0) + minutes
+
+    if not result and fallback_position and pd.notna(fallback_minutes):
+        result[str(fallback_position).strip()] = float(fallback_minutes)
+
+    return result
+
+
 def calculate_player_percentiles(master, metrics):
-    master = master.copy()
+    """Build one percentile row per player-position.
 
-    for metric in metrics:
+    Primary position: compare against all players whose primary position is
+    that exact position. Secondary position: compare this player individually
+    against that exact position's primary-position population. Secondary
+    players are never added to the population used for anyone else.
+    """
+    position_minutes_by_player = master.apply(
+        lambda row: parse_positions_breakdown(
+            row.get("positions_breakdown"),
+            row.get("position"),
+            row.get("total_minutes"),
+        ),
+        axis=1,
+    )
 
-        if metric in RATE_METRICS:
-            source_column = metric
-        else:
-            source_column = f"{metric}_per90"
-
-        if source_column not in master.columns:
-            continue
-
-        percentile_column = f"{metric}_percentile"
-
-        # Higher values are better for normal metrics.
-        # Lower values are better for metrics in LOWER_IS_BETTER.
-        ascending = metric not in LOWER_IS_BETTER
-
-        master[percentile_column] = (
-            master.groupby("grouped_position")[source_column]
-            .rank(
-                method="average",
-                pct=True,
-                ascending=ascending,
+    # Ensure primary position is represented even if the breakdown omits it.
+    for idx, row in master.iterrows():
+        primary_position = row.get("position")
+        if pd.notna(primary_position) and str(primary_position).strip():
+            try:
+                fallback_minutes = float(row.get("total_minutes", 0) or 0)
+            except (TypeError, ValueError):
+                fallback_minutes = 0.0
+            position_minutes_by_player.at[idx].setdefault(
+                str(primary_position).strip(), fallback_minutes
             )
-            .mul(100)
-            .round()
-            .clip(1, 100)
-            .astype("Int64")
-        )
 
-    return master
+    positions_played = {
+        idx: set(position_minutes)
+        for idx, position_minutes in position_minutes_by_player.items()
+    }
+
+    source_columns = {}
+    for metric in metrics:
+        column = metric if metric in RATE_METRICS else f"{metric}_per90"
+        if column in master.columns:
+            source_columns[metric] = column
+
+    percentile_rows = []
+    seen_player_positions = set()
+
+    for position in sorted({p for values in positions_played.values() for p in values}):
+        # Only primary-position players form the reference population.
+        baseline = master.loc[master["position"].eq(position)]
+
+        for player_idx, played_positions in positions_played.items():
+            if position not in played_positions:
+                continue
+
+            player = master.loc[player_idx]
+            player_id = str(player["player_id"])
+            key = (player_id, position)
+            if key in seen_player_positions:
+                raise ValueError(f"Duplicate player-position percentile row: {key}")
+            seen_player_positions.add(key)
+
+            is_primary = str(player["position"]) == position
+            result = {"player_id": player_id, "position": position}
+
+            for metric, source_column in source_columns.items():
+                player_value = pd.to_numeric(
+                    pd.Series([player[source_column]]), errors="coerce"
+                ).iloc[0]
+                percentile = pd.NA
+
+                if pd.notna(player_value):
+                    baseline_values = pd.to_numeric(
+                        baseline[source_column], errors="coerce"
+                    ).dropna()
+
+                    if is_primary:
+                        # The player is already part of this baseline cohort.
+                        if player_idx in baseline_values.index:
+                            ranked = baseline_values.rank(
+                                method="average",
+                                pct=True,
+                                ascending=metric not in LOWER_IS_BETTER,
+                            )
+                            percentile_value = ranked.loc[player_idx]
+                        else:
+                            percentile_value = pd.NA
+                    else:
+                        # Add this secondary-position player to a temporary
+                        # copy of the primary cohort for this one calculation.
+                        comparison = pd.concat(
+                            [baseline_values, pd.Series([player_value])],
+                            ignore_index=True,
+                        )
+                        percentile_value = comparison.rank(
+                            method="average",
+                            pct=True,
+                            ascending=metric not in LOWER_IS_BETTER,
+                        ).iloc[-1]
+
+                    if pd.notna(percentile_value):
+                        percentile = max(
+                            1, min(100, int(round(float(percentile_value) * 100)))
+                        )
+
+                result[f"{metric}_percentile"] = percentile
+
+            percentile_rows.append(result)
+
+    percentile_columns = [f"{metric}_percentile" for metric in source_columns]
+    percentiles = pd.DataFrame(
+        percentile_rows,
+        columns=["player_id", "position", *percentile_columns],
+    )
+    if not percentiles.empty:
+        for column in percentile_columns:
+            percentiles[column] = percentiles[column].astype("Int64")
+
+    return percentiles
+
 
 # ============================================================
 # CALCULATE QUANTILES BY POSITION GROUP
@@ -535,7 +702,11 @@ def update_yaml_with_quantiles(config, quantile_data):
             "scale": "1-100",
             "higher_is_better": "Higher values receive higher percentiles.",
             "lower_is_better": sorted(LOWER_IS_BETTER),
-            "ranking_population": "Players within the same grouped position.",
+            "ranking_population": (
+                "Primary-position players only. Each secondary-position player "
+                "is ranked individually against that position's primary-position "
+                "players; secondary players never affect any other percentile."
+            ),
             "count_metrics": "Ranked using per-90 values.",
             "rate_metrics": "Ranked using original values.",
             "ties": "Players with tied values receive the same percentile."
@@ -544,7 +715,7 @@ def update_yaml_with_quantiles(config, quantile_data):
 
     return config
 
-def report_metric_coverage(config, master, available_metrics):
+def report_metric_coverage(config, master, available_metrics, percentiles):
     configured_metrics = set()
 
     for role_data in config["roles"].values():
@@ -571,7 +742,7 @@ def report_metric_coverage(config, master, available_metrics):
 
     percentile_metrics = {
         col.removesuffix("_percentile")
-        for col in master.columns
+        for col in percentiles.columns
         if col.endswith("_percentile")
     }
 
@@ -632,8 +803,8 @@ def main():
         role_metrics
     )
 
-    print("Calculating player percentiles by position group...")
-    master = calculate_player_percentiles(
+    print("Calculating player-by-position percentiles...")
+    percentiles = calculate_player_percentiles(
         master,
         available_metrics
     )
@@ -641,7 +812,8 @@ def main():
     report_metric_coverage(
         config,
         master,
-        available_metrics
+        available_metrics,
+        percentiles,
     )
 
     print("Calculating position-group quantiles...")
@@ -665,6 +837,13 @@ def main():
         encoding="utf-8-sig"
     )
 
+    print("Saving player-position percentile table...")
+    percentiles.to_csv(
+        PERCENTILES_OUTPUT,
+        index=False,
+        encoding="utf-8-sig"
+    )
+
     print("Saving quantile table...")
     quantiles_df.to_csv(
         QUANTILES_OUTPUT,
@@ -684,6 +863,7 @@ def main():
 
     print("\nFinished successfully.")
     print(f"Master table: {MASTER_OUTPUT}")
+    print(f"Player-position percentiles: {PERCENTILES_OUTPUT}")
     print(f"Quantiles: {QUANTILES_OUTPUT}")
     print(f"Updated YAML: {UPDATED_CONFIG_OUTPUT}")
 

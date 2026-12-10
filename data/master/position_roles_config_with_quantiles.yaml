@@ -7334,7 +7334,8 @@ quantile_metadata:
     - red_cards
     - tackles_lost
     - yellow_cards
-    ranking_population: Players within the same grouped position.
+    ranking_population: Primary-position players only. Each secondary-position player is ranked individually against that
+      position's primary-position players; secondary players never affect any other percentile.
     count_metrics: Ranked using per-90 values.
     rate_metrics: Ranked using original values.
     ties: Players with tied values receive the same percentile.
