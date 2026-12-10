@@ -777,6 +777,7 @@ main{max-width:1500px;margin:0 auto;padding:20px 24px 60px}
 .info{flex:1;min-width:280px;max-width:520px;background:linear-gradient(145deg,var(--card),#111a2b);border:1px solid var(--line);border-radius:12px;padding:17px 19px;box-shadow:var(--shadow)}
 .info h2{font-size:15px;margin:0 0 8px}
 .info p{margin:6px 0;color:var(--muted)}
+.guide-list{margin:8px 0 12px;padding-left:19px;color:var(--muted);font-size:13px;line-height:1.55}.guide-list li{padding:2px 0 4px}.guide-list strong{color:var(--text)}.method-note{font-size:12px;color:var(--muted);border-left:2px solid var(--accent);padding-left:10px;margin:10px 0 14px}
 .legend{display:flex;flex-direction:column;gap:6px;margin:10px 0}
 .chip{display:inline-block;min-width:46px;text-align:center;padding:2px 8px;border-radius:4px;margin-right:8px;font-weight:600}
 .t-h,.chip.h,th.h-h{background:var(--high)} .t-l,.chip.l,th.h-l{background:var(--low)} .t-s,.chip.s,th.h-s{background:var(--support)}
@@ -906,8 +907,16 @@ input:focus,select:focus,button:focus-visible{outline:2px solid #60a5fa;outline-
       </svg>
     </div>
     <aside class="info">
-      <h2>Player ranking</h2>
-      <p>Click a position on the pitch to list the players who played there, ranked by the score of their best-fitting role.</p>
+      <h2>Explore the 2015/16 player pool</h2>
+      <p>This scouting tool brings together players who featured in the <strong>2015/2016 season</strong> of at least one of Europe's four major leagues: <strong>La Liga, Ligue 1, the Premier League and Serie A</strong>. Use it to explore how players performed, compare profiles within a position and identify players whose statistical strengths fit a particular role.</p>
+      <h3>How to use the rankings</h3>
+      <ol class="guide-list">
+        <li><strong>Choose a position:</strong> select a marker on the pitch to open the ranking for that position. The number on each marker indicates how many player entries are available.</li>
+        <li><strong>Refine the list:</strong> search by player name, choose a position or best-fitting role, and set a minimum playing-time threshold.</li>
+        <li><strong>Change the numbers:</strong> use <em>Values</em> to switch between percentile rankings, per-90 rates and season totals. Select a table heading to sort by that statistic.</li>
+        <li><strong>Explore a player:</strong> open the Player summary tab for a detailed profile, or use Player comparison to compare two players in a shared position and role.</li>
+      </ol>
+      <p class="method-note">The role score is a weighted summary of the player's available role metrics. It is designed to help explore statistical fit, not to serve as a definitive measure of overall ability.</p>
       <div class="legend">
         <div><span class="chip h">High</span>important for the player's best role &ndash; scored</div>
         <div><span class="chip l">Low</span>nice to have in that role &ndash; scored</div>
